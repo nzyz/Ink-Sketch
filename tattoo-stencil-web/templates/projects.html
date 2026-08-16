@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Your project library | Ink Sketch</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg class="logo" aria-hidden="true"><use href="#logo"></use></svg>
+        <span>Ink Sketch</span>
+      </div>
+      <div class="tag">Saved projects</div>
+    </header>
+
+    <main>
+      <section class="card" style="max-width: 900px; margin: 2rem auto;">
+        <div class="actions" style="justify-content: space-between; align-items: center;">
+          <h1 style="margin: 0;">Your saved stencils</h1>
+          <a class="btn secondary" href="{{ url_for('index') }}">Back to studio</a>
+        </div>
+
+        {% if projects %}
+          <div style="display: grid; gap: 1rem; margin-top: 1rem;">
+            {% for project in projects %}
+              <div class="card" style="padding: 1rem; border: 1px solid #e6eef2;">
+                <h3>{{ project.title }}</h3>
+                <p class="small">Prompt: {{ project.prompt }}</p>
+                <img src="{{ project.result_url }}" alt="{{ project.title }}" style="max-width: 220px; border-radius: 8px; border: 1px solid #e6eef2;" />
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="small" style="margin-top: 1rem;">No saved projects yet. Generate a stencil and save it to your library.</p>
+        {% endif %}
+      </section>
+    </main>
+  </body>
+</html>

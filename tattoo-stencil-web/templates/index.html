@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ink Sketch</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <img class="logo" src="{{ url_for('static', filename='Pictures/logo.jpg') }}" alt="Ink Sketch logo" />
+        <span>Ink Sketch</span>
+      </div>
+      <div class="tag">Tattoo stencil generator for beginners</div>
+      <div class="actions" style="justify-content:center; margin-top: 1rem;">
+        {% if current_user %}
+          <span class="small">Signed in as {{ current_user.username }}</span>
+          <a class="btn secondary" href="{{ url_for('projects') }}">My projects</a>
+          <a class="btn secondary" href="{{ url_for('logout') }}">Log out</a>
+        {% else %}
+          <a class="btn secondary" href="{{ url_for('login') }}">Log in</a>
+          <a class="btn secondary" href="{{ url_for('signup') }}">Sign up</a>
+        {% endif %}
+      </div>
+    </header>
+
+    <main>
+      <div class="layout">
+        <section class="left card">
+          <h1>Generate a stencil</h1>
+          <p class="muted">Create bold black-and-white, line-based stencil prompts for fake skin practice.</p>
+
+          <form method="post" action="{{ url_for('generate') }}" enctype="multipart/form-data">
+            <div>
+              <label for="prompt">Prompt</label>
+              <textarea id="prompt" name="prompt" placeholder="Simple floral tattoo stencil, single line art, black and white, clean edges, minimal detail"></textarea>
+            </div>
+
+            <div>
+              <label for="reference">Reference image (optional)</label>
+              <div class="upload-zone" id="upload-zone">
+                <input id="reference" type="file" name="reference" accept="image/*" />
+                <label for="reference" class="upload-label">
+                  <span class="upload-button">Choose image</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="actions">
+              <button class="btn" type="submit">Generate stencil</button>
+            </div>
+          </form>
+
+          {% if error %}
+            <div class="error" style="margin-top: 1rem;">{{ error }}</div>
+          {% endif %}
+        </section>
+
+        <aside class="card">
+          <h2>Controls</h2>
+          <p class="small">Use the generated image to refine line thickness or add a follow-up edit prompt.</p>
+
+          {% if result_url %}
+            <form method="post" action="{{ url_for('reprocess') }}">
+              <input type="hidden" name="image_url" value="{{ result_url }}" />
+              <label for="thickness">Line thickness</label>
+              <input id="thickness" type="range" name="thickness" min="1" max="10" step="1" value="2" />
+              <div class="small" id="thickness-value">2px</div>
+              <button class="btn secondary" type="submit">Reprocess stencil</button>
+            </form>
+
+            <form method="post" action="{{ url_for('edit') }}" style="margin-top: 1rem;">
+              <input type="hidden" name="image_url" value="{{ result_url }}" />
+              <label for="edit_prompt">Edit prompt</label>
+              <textarea id="edit_prompt" name="edit_prompt" placeholder="Add more detail to the flower stem, keep black and white stencil lines only"></textarea>
+              <button class="btn secondary" type="submit">Edit result</button>
+            </form>
+
+            <form method="post" action="{{ url_for('save_project') }}" style="margin-top: 1rem;">
+              <input type="hidden" name="result_url" value="{{ result_url }}" />
+              <label for="project_title">Project title</label>
+              <input id="project_title" type="text" name="title" placeholder="Rose study" />
+              <input type="hidden" name="prompt" value="{{ request.form.get('prompt', '') if request.form else '' }}" />
+              <button class="btn secondary" type="submit">Save project</button>
+            </form>
+          {% else %}
+            <p class="small">Your generated result will appear here after the model runs.</p>
+          {% endif %}
+        </aside>
+      </div>
+
+      {% if result_url %}
+      <section class="card result" style="margin-top: 1.5rem;">
+        <h2>Result</h2>
+        <img src="{{ result_url }}" alt="Generated stencil preview" />
+        <div class="actions" style="margin-top: 1rem;">
+          <a class="btn" href="{{ url_for('download_svg', image_url=result_url) }}" target="_blank" rel="noreferrer">Download SVG</a>
+          <a class="btn secondary" href="{{ url_for('download_vector_svg', image_url=result_url) }}" target="_blank" rel="noreferrer">Download vector SVG</a>
+        </div>
+      </section>
+      {% endif %}
+
+      {% if projects %}
+      <section class="card" style="margin-top: 1.5rem;">
+        <h2>Saved projects</h2>
+        <div style="display:grid; gap: 1rem;">
+          {% for project in projects %}
+            <div>
+              <strong>{{ project.title }}</strong>
+              <div class="small">{{ project.prompt }}</div>
+            </div>
+          {% endfor %}
+        </div>
+      </section>
+      {% endif %}
+    </main>
+
+    <div class="spinner-overlay" id="spinner" aria-live="polite" aria-busy="true">
+      <div class="spinner"><div class="dot"></div></div>
+    </div>
+
+    <div class="onboard" id="onboard">
+      <h4>Stencil tips</h4>
+      <p>Use short prompts with strong black-and-white line structure for cleaner tattoo stencil results.</p>
+      <button class="btn secondary" type="button" id="hide-onboard">Dismiss</button>
+    </div>
+
+    <footer>Practice clean stencil lines and refine each shape one pass at a time.</footer>
+
+    <script>
+      const spinner = document.getElementById('spinner');
+      document.querySelectorAll('form').forEach((form) => {
+        form.addEventListener('submit', () => {
+          spinner.style.display = 'flex';
+        });
+      });
+
+      const slider = document.getElementById('thickness');
+      const value = document.getElementById('thickness-value');
+      if (slider && value) {
+        const update = () => value.textContent = slider.value + 'px';
+        slider.addEventListener('input', update);
+        update();
+      }
+
+      const onboard = document.getElementById('onboard');
+      const hide = document.getElementById('hide-onboard');
+      if (hide && onboard) {
+        hide.addEventListener('click', () => onboard.style.display = 'none');
+      }
+
+      const referenceInput = document.getElementById('reference');
+      const uploadZone = document.getElementById('upload-zone');
+      if (referenceInput) {
+        ['dragenter', 'dragover'].forEach((eventName) => {
+          referenceInput.addEventListener(eventName, () => {
+            if (uploadZone) uploadZone.classList.add('dragging');
+          });
+        });
+        ['dragleave', 'dragend', 'drop'].forEach((eventName) => {
+          referenceInput.addEventListener(eventName, () => {
+            if (uploadZone) uploadZone.classList.remove('dragging');
+          });
+        });
+      }
+    </script>
+  </body>
+</html>

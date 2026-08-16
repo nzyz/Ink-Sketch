@@ -4,8 +4,14 @@ import base64
 import io
 import sys
 import importlib
+import sqlite3
 import requests
-from flask import Flask, render_template, request, Response, send_from_directory, url_for
+from datetime import datetime
+from dotenv import load_dotenv
+from flask import Flask, render_template, request, Response, send_from_directory, url_for, redirect, session
+from werkzeug.security import generate_password_hash, check_password_hash
+
+load_dotenv()
 
 try:
     import replicate
@@ -21,7 +27,9 @@ except Exception:
     np = None
 
 app = Flask(__name__)
+app.secret_key = os.getenv('SECRET_KEY', 'dev-secret-key-change-me')
 app.config['UPLOAD_FOLDER'] = os.path.join(os.path.dirname(__file__), 'uploads')
+app.config['DATABASE'] = os.path.join(os.path.dirname(__file__), 'inksketch.db')
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 
 REPLICATE_MODEL = os.getenv('REPLICATE_MODEL', 'OWNER/MODEL:VERSION')
@@ -30,21 +38,158 @@ REPLICATE_EDIT_MODEL = os.getenv('REPLICATE_EDIT_MODEL', REPLICATE_MODEL)
 client = None
 if replicate is not None:
     try:
-        client = replicate.Client()
+        token = os.getenv('REPLICATE_API_TOKEN')
+        client = replicate.Client(api_token=token) if token else replicate.Client()
     except Exception:
         client = None
 
 
+def ensure_schema(conn):
+    conn.execute('''
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    conn.execute('''
+        CREATE TABLE IF NOT EXISTS projects (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            prompt TEXT NOT NULL,
+            result_url TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(user_id) REFERENCES users(id)
+        )
+    ''')
+    conn.commit()
+
+
+def get_db_connection():
+    conn = sqlite3.connect(app.config['DATABASE'])
+    conn.row_factory = sqlite3.Row
+    ensure_schema(conn)
+    return conn
+
+
+def get_current_user():
+    user_id = session.get('user_id')
+    if not user_id:
+        return None
+    conn = get_db_connection()
+    user = conn.execute('SELECT * FROM users WHERE id = ?', (user_id,)).fetchone()
+    conn.close()
+    return user
+
+
 @app.route('/')
 def index():
-    return render_template('index.html', result_url=None, error=None)
+    user = get_current_user()
+    projects = []
+    if user:
+        conn = get_db_connection()
+        projects = conn.execute(
+            'SELECT * FROM projects WHERE user_id = ? ORDER BY created_at DESC LIMIT 10',
+            (user['id'],)
+        ).fetchall()
+        conn.close()
+    return render_template('index.html', result_url=None, error=None, current_user=user, projects=projects)
+
+
+@app.route('/signup', methods=['GET', 'POST'])
+def signup():
+    if request.method == 'POST':
+        username = request.form.get('username', '').strip()
+        password = request.form.get('password', '')
+        if not username or not password:
+            return render_template('auth.html', mode='signup', error='Username and password are required.', current_user=get_current_user())
+
+        conn = get_db_connection()
+        existing = conn.execute('SELECT id FROM users WHERE username = ?', (username,)).fetchone()
+        if existing:
+            conn.close()
+            return render_template('auth.html', mode='signup', error='That username is already in use.', current_user=get_current_user())
+
+        conn.execute(
+            'INSERT INTO users (username, password_hash) VALUES (?, ?)',
+            (username, generate_password_hash(password))
+        )
+        conn.commit()
+        user_id = conn.execute('SELECT id FROM users WHERE username = ?', (username,)).fetchone()['id']
+        conn.close()
+        session['user_id'] = user_id
+        return redirect(url_for('index'))
+
+    return render_template('auth.html', mode='signup', error=None, current_user=get_current_user())
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if request.method == 'POST':
+        username = request.form.get('username', '').strip()
+        password = request.form.get('password', '')
+        conn = get_db_connection()
+        user = conn.execute('SELECT * FROM users WHERE username = ?', (username,)).fetchone()
+        conn.close()
+
+        if user and check_password_hash(user['password_hash'], password):
+            session['user_id'] = user['id']
+            return redirect(url_for('index'))
+        return render_template('auth.html', mode='login', error='Invalid username or password.', current_user=get_current_user())
+
+    return render_template('auth.html', mode='login', error=None, current_user=get_current_user())
+
+
+@app.route('/logout')
+def logout():
+    session.clear()
+    return redirect(url_for('index'))
+
+
+@app.route('/projects')
+def projects():
+    user = get_current_user()
+    if not user:
+        return redirect(url_for('login'))
+
+    conn = get_db_connection()
+    rows = conn.execute(
+        'SELECT * FROM projects WHERE user_id = ? ORDER BY created_at DESC',
+        (user['id'],)
+    ).fetchall()
+    conn.close()
+    return render_template('projects.html', projects=rows, current_user=user)
+
+
+@app.route('/save_project', methods=['POST'])
+def save_project():
+    user = get_current_user()
+    if not user:
+        return redirect(url_for('login'))
+
+    title = request.form.get('title', '').strip() or 'Untitled stencil'
+    prompt = request.form.get('prompt', '').strip()
+    result_url = request.form.get('result_url', '').strip()
+    if not prompt or not result_url:
+        return redirect(url_for('index'))
+
+    conn = get_db_connection()
+    conn.execute(
+        'INSERT INTO projects (user_id, title, prompt, result_url) VALUES (?, ?, ?, ?)',
+        (user['id'], title, prompt, result_url)
+    )
+    conn.commit()
+    conn.close()
+    return redirect(url_for('projects'))
 
 
 @app.route('/generate', methods=['POST'])
 def generate():
     prompt = request.form.get('prompt', '').strip()
     if not prompt:
-        return render_template('index.html', error='Please provide a prompt.')
+        return render_template('index.html', error='Please provide a prompt.', current_user=get_current_user(), projects=[])
 
     inputs = {"prompt": prompt}
 
@@ -287,4 +432,7 @@ if __name__ == '__main__':
         print("Missing required Python packages:", ", ".join(missing))
         print("Install them with: pip install -r requirements.txt")
         sys.exit(1)
-    app.run(host='0.0.0.0', port=5000, debug=True)
+
+    port = int(os.getenv('PORT', '5000'))
+    debug = os.getenv('FLASK_DEBUG', '0') == '1'
+    app.run(host='0.0.0.0', port=port, debug=debug)

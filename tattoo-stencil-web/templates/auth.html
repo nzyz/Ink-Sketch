@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{{ 'Sign up' if mode == 'signup' else 'Log in' }} | Ink Sketch</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg class="logo" aria-hidden="true"><use href="#logo"></use></svg>
+        <span>Ink Sketch</span>
+      </div>
+      <div class="tag">Save your stencil library</div>
+    </header>
+
+    <main>
+      <section class="card" style="max-width: 420px; margin: 2rem auto;">
+        <h1>{{ 'Create account' if mode == 'signup' else 'Welcome back' }}</h1>
+        {% if error %}
+          <div class="error">{{ error }}</div>
+        {% endif %}
+
+        <form method="post" action="{{ url_for('signup') if mode == 'signup' else url_for('login') }}">
+          <div>
+            <label for="username">Username</label>
+            <input id="username" name="username" type="text" placeholder="yourname" required />
+          </div>
+          <div>
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" placeholder="••••••••" required />
+          </div>
+          <button class="btn" type="submit">{{ 'Sign up' if mode == 'signup' else 'Log in' }}</button>
+        </form>
+
+        <p class="small" style="margin-top: 1rem;">
+          {% if mode == 'signup' %}
+            Already have an account? <a href="{{ url_for('login') }}">Log in</a>
+          {% else %}
+            Need an account? <a href="{{ url_for('signup') }}">Sign up</a>
+          {% endif %}
+        </p>
+      </section>
+    </main>
+  </body>
+</html>
