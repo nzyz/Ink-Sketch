@@ -1,0 +1,9 @@
+flask
+replicate
+python-dotenv
+requests
+Pillow
+opencv-python
+numpy
+svgwrite
+pytest
